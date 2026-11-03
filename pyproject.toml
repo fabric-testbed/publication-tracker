@@ -1,11 +1,11 @@
 [project]
 name = "publication-tracker"
-version = "1.22.1"
+version = "1.22.2"
 requires-python = ">= 3.12"
 dependencies = [
-    "bibtexparser",
+    "bibtexparser<2",
     "cryptography",
-    "Django~=6.0",
+    "Django>=6.0.10,<6.1",
     "django-bootstrap5",
     "django-cors-headers",
     "django-filter",
