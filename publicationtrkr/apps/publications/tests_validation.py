@@ -1,5 +1,7 @@
 """Typed publication inputs and project integrity across single and bulk writes."""
 
+import json
+import zlib
 from unittest import mock
 
 from django.test import TestCase
@@ -70,6 +72,19 @@ class PublicationInputTests(TestCase):
         self.assertEqual(self.patch(publication, ['not an object']).status_code, 400)
         publication.refresh_from_db()
         self.assertEqual(publication.as_dict(), before)
+
+    def test_compression_codec_charset_is_refused_before_decoding(self):
+        # GHSA-3547-9m27-7rxg: through DRF 3.18.1, JSONParser decoded the body with
+        # whatever codec the Content-Type charset named, so a few compressed bytes
+        # inflated into an arbitrarily large value past DATA_UPLOAD_MAX_MEMORY_SIZE.
+        # A valid record, so a body that did decode would be created (201) and the
+        # assertions below could not pass for some other validation reason.
+        body = zlib.compress(json.dumps(self.record()).encode())
+        request = self.factory.post(
+            '/api/publications/', body, content_type='application/json; charset=zlib_codec')
+        response = PublicationViewSet.as_view({'post': 'create'})(request)
+        self.assertIn(response.status_code, (400, 415))
+        self.assertFalse(Publication.objects.exists())
 
     def test_uuid_only_project_update_uses_one_authoritative_lookup(self):
         self.user.access_type = ApiUser.TOKEN

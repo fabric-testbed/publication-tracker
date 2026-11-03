@@ -1,6 +1,6 @@
 [project]
 name = "publication-tracker"
-version = "1.22.2"
+version = "1.23.0"
 requires-python = ">= 3.12"
 dependencies = [
     "bibtexparser<2",
@@ -9,7 +9,7 @@ dependencies = [
     "django-bootstrap5",
     "django-cors-headers",
     "django-filter",
-    "djangorestframework>=3.17.2,<3.18",
+    "djangorestframework>=3.18.3,<3.19",
     "drf-spectacular",
     "fontawesomefree",
     "markdown",
