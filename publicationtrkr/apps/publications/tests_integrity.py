@@ -337,6 +337,75 @@ class PublicationAuthorIdentityTests(IntegrityFixtures, TestCase):
         self.assertIsNone(correction.after)
 
 
+VIEW_AUTH = 'publicationtrkr.apps.publications.views.get_api_user'
+
+
+class PublicationWebDeleteTests(IntegrityFixtures, TestCase):
+    """#83: the detail-page Delete button must pass a reason and report a refusal."""
+
+    def setUp(self):
+        self.admin = self.make_user(admin=True)
+        self.person = self.make_user()
+        self.publication = self.make_publication()
+        self.alice = Author.objects.get(uuid=self.publication.authors[0])
+        self.url = '/publications/' + self.publication.uuid
+
+    def as_user(self, user):
+        return mock.patch(VIEW_AUTH, return_value=user), mock.patch(AUTH_LOOKUP, return_value=user)
+
+    def post_delete(self, user, **extra):
+        view_auth, api_auth = self.as_user(user)
+        with view_auth, api_auth:
+            return self.client.post(self.url, {
+                'publication_detail_button': 'delete_publication',
+                'publication_uuid': self.publication.uuid, **extra,
+            })
+
+    def get_page(self, user):
+        view_auth, api_auth = self.as_user(user)
+        with view_auth, api_auth:
+            return self.client.get(self.url)
+
+    def test_refusal_is_shown_and_reason_then_deletes(self):
+        self.claim(self.alice)
+        self.assertTrue(self.get_page(self.admin).context['requires_correction'])
+        response = self.post_delete(self.admin)
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(Publication.objects.filter(pk=self.publication.pk).exists())
+        self.assertEqual(response.context['delete_error'],
+                         'Provide a reason to explicitly correct existing attribution.')
+        self.assertContains(response, 'Provide a reason to explicitly correct existing attribution.')
+        self.assertContains(response, 'name="correction_reason"')
+        self.assertFalse(AuthorCorrection.objects.exists())
+
+        response = self.post_delete(self.admin, correction_reason='Added by mistake.')
+        self.assertRedirects(response, '/publications/', fetch_redirect_response=False)
+        self.assertFalse(Publication.objects.filter(pk=self.publication.pk).exists())
+        correction = AuthorCorrection.objects.get(author_uuid=self.alice.uuid)
+        self.assertEqual(correction.reason, 'Added by mistake.')
+
+    def test_owner_cannot_delete_attributed_publication_and_is_told_so(self):
+        publication = create_publication(
+            api_user=self.person,
+            data={'authors': ['Carol Three'], 'title': str(uuid4()), 'year': '2026'},
+        )
+        self.publication, self.url = publication, '/publications/' + publication.uuid
+        self.claim(Author.objects.get(uuid=publication.authors[0]))
+        page = self.get_page(self.person)
+        self.assertTrue(page.context['requires_correction'])
+        self.assertNotContains(page, 'value="delete_publication"')
+        response = self.post_delete(self.person, correction_reason='Mine to remove.')
+        self.assertTrue(Publication.objects.filter(pk=publication.pk).exists())
+        self.assertEqual(response.context['delete_error'],
+                         'An admin must explicitly correct existing attribution.')
+
+    def test_unattributed_publication_deletes_without_a_reason(self):
+        self.assertFalse(self.get_page(self.admin).context['requires_correction'])
+        response = self.post_delete(self.admin)
+        self.assertRedirects(response, '/publications/', fetch_redirect_response=False)
+        self.assertFalse(Publication.objects.filter(pk=self.publication.pk).exists())
+
+
 class ClaimCurrentStateTests(IntegrityFixtures, TestCase):
     def setUp(self):
         self.admin = self.make_user(admin=True)

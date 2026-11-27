@@ -11,6 +11,12 @@
             {{ message }}
         </div>
     {% endif %}
+    {% if delete_error %}
+        <div class="alert alert-danger d-flex align-items-center" role="alert">
+            <i class="fa fa-circle-exclamation me-2"></i>
+            Not deleted: {{ delete_error }}
+        </div>
+    {% endif %}
     <div class="container w-85">
         <div class="page-header">
             <h3>{{ publication.title }}</h3>
@@ -97,7 +103,7 @@
         {% if not message %}
             <div class="action-row">
                 <form action="{% url 'publication_detail' uuid=publication.uuid %}"
-                      method="POST" class="action-row">
+                      method="POST" class="action-row" id="publication-delete-form">
                     {% csrf_token %}
                     <a href="{% url 'publication_list' %}" class="btn btn-secondary btn-fabric"
                        title="Return to the publications list"
@@ -111,17 +117,35 @@
                            data-bs-toggle="tooltip" data-bs-placement="bottom">
                             <i class="fa fa-pen-to-square me-1"></i> Edit
                         </a>
-                        <input type="hidden" name="publication_uuid" value="{{ publication.uuid }}">
-                        <button class="btn btn-danger btn-fabric js-confirm-delete" type="submit"
-                                name="publication_detail_button" value="delete_publication"
-                                title="Permanently delete this publication"
-                                data-bs-toggle="tooltip" data-bs-placement="bottom"
-                                data-confirm-title="{{ publication.title }}">
-                            <i class="fa fa-trash me-1"></i> Delete
-                        </button>
+                        {% if requires_correction and not api_user.is_publication_tracker_admin %}
+                            <span class="text-muted small"
+                                  title="An admin must delete a publication whose authors are attributed to FABRIC accounts">
+                                <i class="fa fa-lock me-1"></i> Attributed authors: only an admin can delete
+                            </span>
+                        {% else %}
+                            <input type="hidden" name="publication_uuid" value="{{ publication.uuid }}">
+                            <button class="btn btn-danger btn-fabric js-confirm-delete" type="submit"
+                                    name="publication_detail_button" value="delete_publication"
+                                    title="Permanently delete this publication"
+                                    data-bs-toggle="tooltip" data-bs-placement="bottom"
+                                    data-confirm-title="{{ publication.title }}">
+                                <i class="fa fa-trash me-1"></i> Delete
+                            </button>
+                        {% endif %}
                     {% endif %}
                 </form>
             </div>
+            {% if requires_correction and api_user.is_publication_tracker_admin %}
+                <div class="mt-2">
+                    <label for="correction_reason" class="form-label">Reason for deleting</label>
+                    <textarea id="correction_reason" name="correction_reason" form="publication-delete-form"
+                              class="form-control" rows="2" maxlength="2000" required></textarea>
+                    <small class="text-muted">
+                        Some authors are attributed to FABRIC accounts or have decided claims; the reason is
+                        recorded with each author's correction history.
+                    </small>
+                </div>
+            {% endif %}
         {% endif %}
     </div>
     {% if debug %}

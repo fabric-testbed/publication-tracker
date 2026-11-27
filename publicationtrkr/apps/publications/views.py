@@ -5,15 +5,16 @@ from django.conf import settings
 from django.core.paginator import Paginator
 from django.db import models
 from django.db.models import Count, Q
-from django.http import QueryDict
+from django.http import Http404, QueryDict
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils.translation import gettext_lazy as _
 from rest_framework import status
+from rest_framework.exceptions import APIException
 
 from publicationtrkr.apps.publications.api.serializers import PublicationSerializer
 from publicationtrkr.apps.publications.api.viewsets import AuthorViewSet, PublicationViewSet
 from publicationtrkr.apps.publications.forms import AuthorForm, PublicationForm
-from publicationtrkr.apps.publications.utils.author_mutations import mutate_author
+from publicationtrkr.apps.publications.utils.author_mutations import has_history, mutate_author
 from publicationtrkr.apps.publications.models import Author, AuthorClaim, Publication
 from publicationtrkr.apps.publications.utils.claim_ledger import (
     approve_suggestion,
@@ -199,37 +200,55 @@ def publication_update(request, *args, **kwargs):
                   })
 
 
+def _api_error_text(exc):
+    """Flatten a DRF exception's detail ({'field': ['msg']}, ['msg'] or 'msg') to one line."""
+    detail = getattr(exc, 'detail', None)
+    if detail is None:
+        return str(exc)
+    if isinstance(detail, dict):
+        detail = [item for value in detail.values()
+                  for item in (value if isinstance(value, list) else [value])]
+    if isinstance(detail, list):
+        return ' '.join(str(item) for item in detail)
+    return str(detail)
+
+
 def publication_detail(request, *args, **kwargs):
     api_user = get_api_user(request=request)
     message = kwargs.get('message', None)
+    # Kept apart from `message`: the template hides the action row whenever `message` is
+    # set, and a failed delete has to leave the form there so the admin can retry (#83).
+    delete_error = None
     if request.method == 'POST':
+        if request.POST.get('publication_detail_button', None) != "delete_publication":
+            return redirect('publication_detail', uuid=kwargs.get('uuid'))
         try:
-            publication_detail_button = request.POST.get('publication_detail_button', None)
             v_api_request = request.POST.copy()
             v_api_request.COOKIES = request.COOKIES
             v_api_request.headers = request.headers
             v_api_request.data = QueryDict('', mutable=True)
-            if publication_detail_button == "delete_publication":
-                publication_uuid = request.POST.get('publication_uuid', None)
-                v_api_request.method = 'DELETE'
-                v_api_request.data.update(
-                    {
-                        'uuid': publication_uuid
-                    }
-                )
-                a = PublicationViewSet(request=v_api_request)
-                publication = a.destroy(request=v_api_request)
-                return redirect('publication_list')
-            else:
-                return redirect('publication_detail', uuid=kwargs.get('uuid'))
-
+            v_api_request.method = 'DELETE'
+            v_api_request.data.update(
+                {
+                    'uuid': request.POST.get('publication_uuid', None),
+                    # delete_publication() requires a reason from an admin for every
+                    # author with attribution or decided-claim history.
+                    'correction_reason': request.POST.get('correction_reason', ''),
+                }
+            )
+            a = PublicationViewSet(request=v_api_request)
+            a.destroy(request=v_api_request)
+            return redirect('publication_list')
+        except (APIException, Http404) as exc:
+            delete_error = _api_error_text(exc)
         except Exception as exc:
-            message = exc
-            print(message)
-            return redirect('publication_detail', uuid=kwargs.get('uuid'))
-    # get publication detail page when not method: POST
+            print(exc)
+            delete_error = 'The publication could not be deleted: {0}'.format(exc)
+    # Render the detail page. A refused delete also lands here, still on the POST, so
+    # POST maps to retrieve as well -- otherwise the re-render is a 405 instead of the page.
     try:
-        publication = PublicationViewSet.as_view({'get': 'retrieve'})(request=request, *args, **kwargs)
+        publication = PublicationViewSet.as_view({'get': 'retrieve', 'post': 'retrieve'})(
+            request=request, *args, **kwargs)
         if publication.data and publication.status_code == status.HTTP_200_OK:
             publication = json.loads(json.dumps(publication.data))
             is_author = api_user.uuid == publication.get('created_by')
@@ -242,6 +261,14 @@ def publication_detail(request, *args, **kwargs):
         message = exc
         publication = {}
         is_author = False
+    # Only an admin with a reason may delete a publication whose authors carry history,
+    # so the page asks for the reason up front instead of failing after the confirm.
+    requires_correction = isinstance(publication, dict) and bool(publication.get('uuid')) and (
+        is_author or api_user.is_publication_tracker_admin
+    ) and any(
+        has_history(author)
+        for author in Author.objects.filter(publication_uuid=publication['uuid'])
+    )
     return render(request,
                   'publication_detail.html',
                   {
@@ -249,6 +276,8 @@ def publication_detail(request, *args, **kwargs):
                       'publication': publication,
                       'is_author': is_author,
                       'message': message,
+                      'delete_error': delete_error,
+                      'requires_correction': requires_correction,
                       'debug': API_DEBUG
                   })
 
