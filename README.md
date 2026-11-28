@@ -287,6 +287,16 @@ resolves or installs at container start any more, so a release that moves `uv.lo
 reaches the running container only through a rebuild. A restart alone will keep serving
 the previous dependency set.
 
+**Deploy a release with `scripts/deploy.sh vX.Y.Z`**, from the checkout, as its owner. It
+dumps the database, checks out the tag, **pulls the newest `nginx:1` and runs `nginx -t`
+with it before anything restarts**, rebuilds django, recreates django and cron, and prints
+nginx's version before and after alongside the smoke checks (set `DEPLOY_CHECK_URL` to the
+public base URL for the HTTP ones). The pull is the step that is easy to lose: `docker
+compose up -d` never re-pulls a floating tag by itself, so nginx otherwise stays on
+whatever image was cached when its container was first created -- production sat on
+1.31.7 until 1.24.0. The image it replaces is kept as `nginx:previous`; `docker tag
+nginx:previous nginx:1 && docker compose up -d nginx` puts it back.
+
 Two other properties of the production container are worth knowing before you change a
 mount or a command:
 
